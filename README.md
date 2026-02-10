@@ -190,4 +190,4 @@ Like WD-40 emerging from a failed missile coating experiment, this project exist
 ## Final Note
 
 **Do not use this in production.**
-Do build it once — you’ll understand distributed systems much better afterward.
+Do build it once  you’ll understand distributed systems much better afterward.
