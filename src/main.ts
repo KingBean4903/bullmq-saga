@@ -18,33 +18,64 @@ redis.on('error', (err) => {
 								console.error('Redis connection error:', err)
 })
 
-const myQueue = new Queue('orders', { connection: redis });
+const checkoutQueue = 'checkout-queue';
 
-async function addJobs() {
-								await myQueue.add('inventory', { orderId: 'ORD-1223' }, 
-																										{removeOnComplete: true, removeOnFail: true  })
-								await myQueue.add('payment', { orderId: 'ORD-1223' },
-																										{ removeOnComplete: true, removeOnFail: true   })
-								await myQueue.add('shipping', { orderId: 'ORD-1223' }, {
-																removeOnComplete: true, removeOnFail: true  
-								})
-}
+const checkoutFlow = new FlowProducer({ connection: redis });
 
-await addJobs();
-
-/* const worker = new Worker(
-								'orders',
-								async (job: any) =>  { 
-																console.log(`Worker data ${job.data}`);
-								}, { connection: redis })
-
-worker.on('completed', (job: any ) => {
-								console.log(`${job.id} has completed`)
+const flow = await checkoutFlow.add({
+								name: 'checkout',
+								data: { step: 'checkout' },
+								queueName: checkoutQueue,
+								children: [
+																{
+																								name: 'confirmation',
+																								data: { step: 'confirm' },
+																								queueName: checkoutQueue,
+																								children: [
+																																{ 
+																																								name: 'ship', 
+																																								data: { step: 'shipment' },
+																																								queueName: checkoutQueue,
+																																								children: [
+																																																{
+																																																								name: 'create_order',
+																																																								data: { step: 'create_order' },
+																																																								queueName: checkoutQueue,
+																																																								children: [
+																																																																{
+																																																																   name: 'payment',
+																																																																			data: { step: 'charge_payment' },
+																																																																   queueName: checkoutQueue,
+																																																																			children: [
+																																																																								{
+																																																																																name: 'reserve-inventory',
+																																																																																queueName: checkoutQueue,
+																																																																																data: { step: 'reserve_inventory' },
+																																																																																children: [
+																																																																																								{							
+																																																																																																name: 'validate_cart',
+																																																																																																data: { step: 'validate_cart' },
+																																																																																																queueName: checkoutQueue,
+																																																																																								}
+																																																																																]
+																																																																								}
+																																																																			]
+																																																																}
+																																																								]
+																																																}
+																																								]
+																																}
+																								]
+																}
+								]
 });
 
-worker.on('failed', (job: any , err: any) => {
-								console.log(`${job.id} has failed with ${err.message}`)
-}); */
+const checkoutWorker = new Worker(checkoutQueue, async job => {
+
+								console.log(`Step: ${job.name}`)
+
+}, { connection: redis });
+
 
 /* const flowProducer = new FlowProducer({ connection: redis });
 
@@ -80,66 +111,3 @@ const renovateWorker = new Worker('renovate', async job => {
 								console.log(`Renovate total: ${totalCosts}`)
 }, {  connection: redis  }) */
 
-const sagaQueue = new Queue('order-saga', { connection: redis });
-
-async function pushCompensation(sagaId: string, jobName: string) {
-								await redis.rpush(`saga:${sagaId}:stack`, jobName)
-}
-
-async function popCompensation(sagaId: string) {
-							 return	await redis.rpop(`saga:${sagaId}:stack` )
-}
-
-await sagaQueue.add('reserve-inventory', {
-																sagaId: 'saga-123',
-																orderId: 'ORDER-123',
-																compensationStack: []
-});
-
-new Worker('order-saga',
-																async job => {
-																								const { sagaId, orderId } = job.data;
-
-																								try {
-																								switch(job.name) {
-																																case 'reserve-inventory':
-																																								console.log(`Inventory Reserved`)
-																																								await pushCompensation(sagaId, 'release-inventory');
-																																								await sagaQueue.add('charge-payment', { sagaId, orderId }, 
-																																																												{ removeOnComplete: true });
-																																break;
-																																case 'charge-payment':
-																																								console.log(`Payment charged`)
-																																								await pushCompensation(sagaId, `refund-payment`)
-																																								await sagaQueue.add('create-shipment', { sagaId, orderId }, 
-																																																												{ removeOnComplete:  true });
-																																break;
-
-																																case 'create-shipment':
-																																								console.log(`Creating Shipment`);
-																																								await pushCompensation(sagaId, 'cancel-shipment');
-																																								throw new Error('Could not complete shipping')
-																																								console.log('Saga completed successfully')
-																																								break;
-																																case 'release-inventory':
-																																case 'refund-payment':
-																																case 'cancel-shipment':
-																																								console.log(`Compensating: ${job.name}`);
-																																								break;
-																																}
-																								} catch(err) {
-
-																																let compensation;
-																																while((compensation = await popCompensation(sagaId))) {
-																																								await sagaQueue.add(compensation, { sagaId, orderId }, { removeOnComplete: true })
-																																}
-
-																																throw err;
-																								}
-																								
-																},
-																{
-																								connection: redis,
-																								concurrency: 1
-																}
-										);
