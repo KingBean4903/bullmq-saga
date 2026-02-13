@@ -2,6 +2,7 @@ import dotenv from 'dotenv'
 import Fastify from 'fastify';
 import { Worker, Queue, FlowProducer } from 'bullmq';
 import { Redis } from 'ioredis';
+import { PriorityQueue } from './pq.js';
 
 dotenv.config()
 const app = Fastify();
@@ -22,7 +23,7 @@ const checkoutQueue = 'checkout-queue';
 
 const checkoutFlow = new FlowProducer({ connection: redis });
 
-const flow = await checkoutFlow.add({
+/* const flow = await checkoutFlow.add({
 								name: 'checkout',
 								data: { step: 'checkout' },
 								queueName: checkoutQueue,
@@ -68,7 +69,37 @@ const flow = await checkoutFlow.add({
 																								]
 																}
 								]
-});
+}); */
+
+/*const pq = new PriorityQueue<string>();
+
+pq.enqueue("Email", 3)
+pq.enqueue("Payment", 1)
+pq.enqueue("Inventory", 2)
+
+function steps() {
+								const results = [];
+
+								while(pq.size()) {
+																results.push(pq.dequeue())
+								}
+
+								return results;
+}*/
+
+const qJobs = [ "validate_cart", "reserve_inventory", "process_payment", "email", "shipping" ]; 
+
+const flow = await checkoutFlow.add({
+								name: 'checkout',
+								data: { step: 'checkout' },
+								queueName: checkoutQueue,
+								children: qJobs.map((step) => ({
+																name:		`${step}`,
+																data: { "step" : `${step}` },
+																queueName: checkoutQueue
+								}))
+
+})
 
 const checkoutWorker = new Worker(checkoutQueue, async job => {
 
